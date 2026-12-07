@@ -5,6 +5,7 @@
  * WORKFLOW_BUSY。锁带 TTL，且「取码窗口」是固定截止时间，防止前端轮询把锁
  * 永远续下去。
  */
+import { CODE } from "../lib/codes.js";
 import { config } from "../config.js";
 import { httpError } from "../lib/errors.js";
 import { getTask } from "./tasks.js";
@@ -21,7 +22,7 @@ export function setWorkflow(value) {
 
 export function makeWorkflowBusyError(workflow = activeWorkflow) {
   return httpError("当前已有其他用户占用 NapCat，请等待其完成登录和取码后再试", 409, {
-    code: "WORKFLOW_BUSY",
+    code: CODE.WORKFLOW_BUSY,
     payload: {
       phase: workflow?.phase || "unknown",
       expiresAt: workflow?.expiresAt,
@@ -73,7 +74,7 @@ export function acquireWorkflow(ownerKey) {
 
 export function requireWorkflowOwner(ownerKey) {
   const current = expireWorkflowIfNeeded();
-  if (!current) throw httpError("请先创建 QQ 扫码登录任务", 409, { code: "WORKFLOW_REQUIRED" });
+  if (!current) throw httpError("请先创建 QQ 扫码登录任务", 409, { code: CODE.WORKFLOW_REQUIRED });
   if (current.ownerKey !== ownerKey) throw makeWorkflowBusyError(current);
   current.expiresAt = Date.now() + config.workflowTtlMs;
   return current;

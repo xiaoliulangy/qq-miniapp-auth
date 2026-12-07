@@ -6,9 +6,10 @@
  *   2. napcat-file —— 读 NapCat 落盘的 qrcode.png（老版本 / WebUI 被关掉）
  *   3. onebot      —— 仅探测是否已登录（无二维码能力）
  */
-import { config } from "../config.js";
+import { CODE } from "../lib/codes.js";
+import { config, resolveQrStrategy } from "../config.js";
 import { httpError } from "../lib/errors.js";
-import { booleanField, firstResultField, truthyField } from "../lib/result.js";
+import { parseLoginState } from "../napcat/login-state.js";
 import { log } from "../lib/logger.js";
 import { isWebUiConfigured, webUiCall } from "../napcat/webui.js";
 import { hasLoggedInUser, napcatCall } from "../napcat/onebot.js";
@@ -77,36 +78,50 @@ export async function loginStart() {
   }
 }
 
-async function loginStartInternal(ownerKey) {
-  // --- 无 WebUI 时：只能读落盘二维码或探测已登录 ---
-  if (!isWebUiConfigured()) {
-    const qrImage = readNapcatQrImage();
-    if (qrImage) {
-      const task = createLoginTask(ownerKey, { mode: "napcat-file", qrImage });
-      try {
-        const user = await napcatCall("get_login_info");
-        if (hasLoggedInUser(user)) {
-          task.status = "success";
-          task.user = user;
-        }
-      } catch {
-        // 等待扫码时 get_login_info 被拒是正常的。
-      }
-      return task;
-    }
+/** 策略：只读 NapCat 落盘的 qrcode.png；读不到则探测 OneBot 是否已登录。 */
+async function startViaFile(ownerKey) {
+  const qrImage = readNapcatQrImage();
+  if (qrImage) {
+    const task = createLoginTask(ownerKey, { mode: "napcat-file", qrImage });
     try {
       const user = await napcatCall("get_login_info");
-      if (hasLoggedInUser(user)) return createLoginTask(ownerKey, { mode: "onebot", status: "success", user });
+      if (hasLoggedInUser(user)) {
+        task.status = "success";
+        task.user = user;
+      }
     } catch {
-      // 落到下面这条可操作的错误提示。
+      // 等待扫码时 get_login_info 被拒是正常的。
     }
-    throw httpError(
-      "NapCat QR login is not configured. Set NAPCAT_WEBUI_TOKEN/NAPCAT_WEBUI_CONFIG or NAPCAT_QR_IMAGE_PATH, then retry.",
-      502
-    );
+    return task;
   }
+  try {
+    const user = await napcatCall("get_login_info");
+    if (hasLoggedInUser(user)) return createLoginTask(ownerKey, { mode: "onebot", status: "success", user });
+  } catch {
+    // 落到下面这条可操作的错误提示。
+  }
+  throw httpError(
+    "NapCat QR login is not configured. Set NAPCAT_WEBUI_TOKEN/NAPCAT_WEBUI_CONFIG or NAPCAT_QR_IMAGE_PATH, then retry.",
+    502
+  );
+}
 
-  // --- WebUI 模式 ---
+/** 策略：只走 NapCat WebUI，配置缺失时直接报错，不降级到落盘文件。 */
+function requireWebUi() {
+  if (!isWebUiConfigured()) {
+    throw httpError("NAPCAT_QR_STRATEGY=webui 但未配置 NAPCAT_WEBUI_TOKEN/NAPCAT_WEBUI_CONFIG", 502);
+  }
+}
+
+/** 策略分派：auto 为历史默认（WebUI 优先，缺失时降级 file）；webui/file 为显式锁定。 */
+async function loginStartInternal(ownerKey) {
+  const strategy = resolveQrStrategy(config.qrStrategy);
+
+  if (strategy === "file") return startViaFile(ownerKey);
+  if (strategy === "webui") requireWebUi();
+  else if (!isWebUiConfigured()) return startViaFile(ownerKey); // auto 降级
+
+  // --- WebUI 模式（auto 已配置 / webui 显式） ---
   try {
     try {
       // 刷新二维码通常 0.1s；登录服务未就绪时会卡满 10s，正好顶爆前端 axios 的
@@ -169,65 +184,29 @@ async function loginStartInternal(ownerKey) {
     if (/logined|logged.?in|已登录/i.test(retryError.message || "")) {
       await requestGatewayRevive(`stale-login-flag: ${retryError.message}`);
       throw httpError("NapCat 登录状态需要重置，已触发自动恢复，请约 1 分钟后重试", 503, {
-        code: "GATEWAY_REVIVING"
+        code: CODE.GATEWAY_REVIVING
       });
     }
     throw retryError;
   }
 }
 
-/** 把上游登录态合并进任务（只前进不后退）。 */
+/** 把上游登录态合并进任务（只前进不后退）。字段猜测由 napcat/login-state.js 统一负责。 */
 function applyLoginStatus(task, result) {
-  const state = String(
-    firstResultField(result, ["status", "state", "loginStatus", "login_state", "qrcodeStatus", "scanStatus"]) || ""
-  )
-    .trim()
-    .toLowerCase();
-  const message = String(
-    firstResultField(result, ["loginError", "error", "message", "msg", "wording"]) || ""
-  )
-    .trim()
-    .toLowerCase();
-  const isLogin = booleanField(result, ["isLogin", "is_login", "loggedIn", "logged_in"]);
-
-  const expired =
-    ["expired", "timeout"].includes(state) || /expired|timeout|二维码.*过期|已过期|失效/.test(`${state} ${message}`);
-  const cancelled =
-    truthyField(result, ["cancelled", "canceled", "isCancelled", "isCanceled", "userCancelled", "userCanceled"]) ||
-    /cancel|取消|拒绝|rejected/.test(`${state} ${message}`);
-  const waitingScan = /waiting[_\s-]?scan|wait[_\s-]?for[_\s-]?scan|等待扫码|待扫码|未扫码/.test(
-    `${state} ${message}`
-  );
-  const explicitScanned =
-    truthyField(result, [
-      "scanned", "isScanned", "isScan", "scan", "hasScan", "hasScanned",
-      "qrcodeScanned", "qrScanned", "scanSuccess", "isScanSuccess"
-    ]) ||
-    /scanned|scanning|qrcode[_\s-]?scanned|scan[_\s-]?(success|complete|completed)|已扫码|扫码成功/.test(
-      `${state} ${message}`
-    );
-  const scanned =
-    explicitScanned ||
-    (!waitingScan &&
-      /scanned|scanning|qrcode[_\s-]?scanned|scan[_\s-]?(success|complete|completed)|(?:^|[_\s-])scan(?:$|[_\s-])|已扫码|扫码成功|待确认|等待确认|confirm/.test(
-        `${state} ${message}`
-      ));
-  const confirmed =
-    truthyField(result, ["confirmed", "isConfirmed", "isConfirm", "confirm", "hasConfirm", "authorized", "isAuthorized"]) ||
-    ["confirmed", "success", "succeeded", "logged_in", "connected"].includes(state) ||
-    isLogin === true;
+  const signal = parseLoginState(result);
+  const { isLogin, expired, cancelled, scanned, confirmed } = signal;
 
   task.scanned = task.scanned || scanned || confirmed;
   task.confirmed = task.confirmed || confirmed;
   task.cancelled = task.cancelled || cancelled;
-  task.error = firstResultField(result, ["loginError", "error", "message", "msg", "wording"]) || task.error;
+  task.error = signal.error || task.error;
 
   if (expired) task.status = "expired";
   else if (cancelled) task.status = "cancelled";
   else if (task.confirmed || isLogin === true) task.status = "success";
   else if (scanned || confirmed || task.scanned) task.status = "scanned";
   else task.status = "pending";
-  return task;
+  return signal;
 }
 
 /** 轮询一次登录状态。 */
@@ -238,15 +217,11 @@ export async function loginStatus(task) {
     try {
       if (task.mode === "webui-api") {
         const result = await webUiCall("/QQLogin/CheckLoginStatus");
-        applyLoginStatus(task, result);
-        if (
-          task.status === "success" ||
-          booleanField(result, ["isLogin", "is_login", "loggedIn", "logged_in"]) === true
-        ) {
+        const signal = applyLoginStatus(task, result);
+        if (task.status === "success" || signal.isLogin === true) {
           task.user = await webUiCall("/QQLogin/GetQQLoginInfo");
         }
-        const nextQrValue =
-          firstResultField(result, ["qrcodeurl", "qrcode", "qrUrl", "qr_url", "qrCode", "qr_code"]) || task.qrUrl;
+        const nextQrValue = signal.qrUrl || task.qrUrl;
         if (nextQrValue && nextQrValue !== task.qrUrl) {
           task.qrUrl = /^https?:\/\//i.test(String(nextQrValue)) ? nextQrValue : task.qrUrl;
           try {
@@ -255,7 +230,7 @@ export async function loginStatus(task) {
             /* 二维码渲染失败不影响状态机 */
           }
         }
-        task.error = firstResultField(result, ["loginError", "error", "message", "msg", "wording"]) || task.error;
+        task.error = signal.error || task.error;
       } else if (task.mode === "napcat-file") {
         task.qrImage = readNapcatQrImage() || task.qrImage;
         const user = await napcatCall("get_login_info");

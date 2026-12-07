@@ -175,13 +175,19 @@
 
 ## 错误码总表
 
+> **调用方只按 `code` 判断错误类型，不要用正则匹配 `error` 文案。** 文案可能调整、
+> 也可能因版本变化含关键字（历史上 `WORKFLOW_BUSY` 的文案含 "NapCat" 被误判成内核故障）。
+> 全部 code 的单一来源见 `src/lib/codes.js`，本表与之一致。
+
 | code | HTTP | 说明 |
 |---|---|---|
 | `SIGNATURE_REQUIRED` | 200 | 缺签名头 |
 | `INVALID_SIGNATURE` | 200 | 签名不匹配 |
-| `WORKFLOW_BUSY` | 200(body) | 已有其他用户占用 |
+| `WORKFLOW_BUSY` | 200(body) | 已有其他用户占用，读 `task.expiresAt` 等待 |
 | `WORKFLOW_REQUIRED` | 200(body) | 未创建扫码任务 |
 | `TASK_EXPIRED` | 200(body) | 任务不存在或已过期 |
 | `LOGIN_REQUIRED` | 200(body) | 需要先扫码登录 |
-| `GATEWAY_REVIVING` | 200(body) | 内核恢复中，稍后重试 |
+| `LOGOUT_REQUIRED` | 200(body) | 上次注销失败，补注销完成前挡住新请求 |
 | `LOGOUT_FAILED` | 200(body) | 注销失败，需人工介入 |
+| `GATEWAY_REVIVING` | 200(body) | 已触发清库重启，约 1 分钟后重试 |
+| `MINIAPP_FAILED` | 200(body) | 小程序授权失败，`error` 里有原因 |

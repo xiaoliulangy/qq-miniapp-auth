@@ -16,14 +16,13 @@ import {
   operationErrorPayload,
   taskForRequest
 } from "./payloads.js";
-import { allTasks, getTask, removeTaskAndLinks, removeTaskFromCache } from "../store/tasks.js";
-import { expireWorkflowIfNeeded, resetWorkflow } from "../store/workflow.js";
-import { isWebUiConfigured, resetWebUiCredential, webUiCall } from "../napcat/webui.js";
+import { getTask, removeTaskAndLinks, removeTaskFromCache } from "../store/tasks.js";
+import { resetSession, sessionSnapshot } from "../store/session.js";
+import { isWebUiConfigured, webUiCall } from "../napcat/webui.js";
 import { readNapcatQrImage } from "../napcat/qr-image.js";
-import { isLogoutRecoveryRequired, requestGatewayRevive } from "../services/release.js";
+import { cancelTask, requestGatewayRevive } from "../services/release.js";
 import { loginStart, loginStatus, refreshLogin } from "../services/login.js";
 import { miniappStart, miniappStatus, waitForMiniappTask } from "../services/miniapp.js";
-import { cancelTask } from "../services/release.js";
 
 /** 轮询接口太吵，不打请求日志。 */
 const QUIET_PATHS = new Set(["/api/qq/login/status", "/api/qq/login/status/", "/api/health"]);
@@ -43,9 +42,7 @@ const CORS_HEADERS = {
  */
 async function reinitializeForFarm() {
   const startedAt = Date.now();
-  for (const task of allTasks()) removeTaskFromCache(task);
-  resetWorkflow();
-  resetWebUiCredential();
+  resetSession();
 
   let probe;
   try {
@@ -90,17 +87,13 @@ async function reinitializeForFarm() {
 }
 
 function healthPayload() {
-  const workflow = expireWorkflowIfNeeded();
   return {
     ok: true,
     napcatConfigured: Boolean(config.napcatApiUrl),
     webUiConfigured: isWebUiConfigured(),
     qrFileConfigured: Boolean(readNapcatQrImage()),
     bridgeConfigured: Boolean(config.bridgeUrl),
-    workflowBusy: Boolean(workflow),
-    workflowPhase: workflow?.phase,
-    workflowExpiresAt: workflow?.expiresAt,
-    logoutRecoveryRequired: isLogoutRecoveryRequired()
+    ...sessionSnapshot()
   };
 }
 

@@ -7,6 +7,7 @@
  *   - 注销后 NapCat 可能残留 isLogin 标记 —— 只记录，不重启 worker；
  *   - 取码完成后要请宿主机看门狗清库重启，否则下一位用户一直撞 "QQ Is Logined"。
  */
+import { CODE } from "../lib/codes.js";
 import fs from "node:fs";
 import path from "node:path";
 import { config } from "../config.js";
@@ -23,6 +24,12 @@ let logoutRecoveryPromise = null;
 
 export function isLogoutRecoveryRequired() {
   return logoutRecoveryRequired;
+}
+
+/** 统一重置会话时清空恢复标志；进行中的补注销 promise 由自身 finally 收尾。 */
+export function resetLogoutRecovery() {
+  logoutRecoveryRequired = false;
+  logoutRecoveryPromise = null;
 }
 
 const DEFAULT_LOGOUT_METHOD = "NodeIKernelLoginService.offline";
@@ -239,7 +246,7 @@ export async function ensureLogoutRecovery() {
         releaseWorkflow();
       } catch (error) {
         throw httpError(`上一次 QQ 自动注销失败，无法开始下一位用户：${error.message}`, 503, {
-          code: "LOGOUT_REQUIRED",
+          code: CODE.LOGOUT_REQUIRED,
           payload: error.payload
         });
       } finally {

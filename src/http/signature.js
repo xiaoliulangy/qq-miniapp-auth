@@ -1,3 +1,4 @@
+import { CODE } from "../lib/codes.js";
 import crypto from "node:crypto";
 import { config } from "../config.js";
 
@@ -29,10 +30,10 @@ function safeEqual(a, b) {
 export function verifyApiSignature(request) {
   const received = String(request.headers["x-api-signature"] || "");
   if (!received) {
-    return { ok: false, code: "SIGNATURE_REQUIRED", error: "X-API-Signature header is required" };
+    return { ok: false, code: CODE.SIGNATURE_REQUIRED, error: "X-API-Signature header is required" };
   }
   if (!safeEqual(received, config.apiSigningSecret)) {
-    return { ok: false, code: "INVALID_SIGNATURE", error: "Invalid API signature" };
+    return { ok: false, code: CODE.INVALID_SIGNATURE, error: "Invalid API signature" };
   }
   return { ok: true };
 }

@@ -38,6 +38,12 @@ export const config = {
   bridgeMiniCancelPath: process.env.BRIDGE_MINIAPP_CANCEL_PATH || "/api/miniapp/login/cancel",
   bridgeLogoutPath: process.env.BRIDGE_LOGOUT_PATH || "/api/qq/logout",
 
+  // ---- 取码策略 ----
+  // auto   : 有 WebUI 走 webui-api，否则读落盘二维码/探测 OneBot（默认，与历史一致）
+  // webui  : 只走 NapCat WebUI，配置缺失直接报错，不降级
+  // file   : 只读 NapCat 落盘 qrcode.png，不调用 WebUI
+  qrStrategy: (process.env.NAPCAT_QR_STRATEGY || "auto").trim().toLowerCase(),
+
   // ---- 任务时序 ----
   workflowTtlMs: numberEnv("WORKFLOW_TTL_MS", 2 * 60 * 1000),
   codeWaitTtlMs: numberEnv("CODE_WAIT_TTL_MS", 45 * 1000),
@@ -52,6 +58,14 @@ export const config = {
   // 扫码服务容器内没有 Docker 权限，只能写触发文件交给宿主机看门狗。
   triggerDir: process.env.NAPCAT_TRIGGER_DIR || "/trigger"
 };
+
+/**
+ * 取码策略归一化：只接受 webui/file，其余（含默认 auto）按历史降级链处理。
+ * 单独导出以便测试与运行共用同一份判定，避免复制逻辑漂移。
+ */
+export function resolveQrStrategy(value = config.qrStrategy) {
+  return value === "webui" || value === "file" ? value : "auto";
+}
 
 /** 默认签名密钥泄露风险提示：仅告警，不阻断启动（保持向后兼容）。 */
 export function warnInsecureDefaults(logger) {

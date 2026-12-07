@@ -4,6 +4,7 @@
  * 前置条件是 QQ 已扫码登录成功；真正取 code 的动作交给 bridge（OpenAuth 插件）。
  * 拿到 code 后立刻注销 QQ —— code 只在「成功且已注销」时才对外下发。
  */
+import { CODE } from "../lib/codes.js";
 import { config } from "../config.js";
 import { httpError } from "../lib/errors.js";
 import { mapStatus } from "../lib/status.js";
@@ -28,25 +29,25 @@ export async function miniappStart(appId, loginTaskId) {
 
   if (!loginTaskId) {
     throw httpError("请提供二维码登录任务 taskId", 409, {
-      code: "WORKFLOW_REQUIRED",
+      code: CODE.WORKFLOW_REQUIRED,
       task: expiredTaskPayload(loginTaskId, "qq-login")
     });
   }
   if (!loginTask || loginTask.kind !== "napcat-login") {
     throw httpError("请先创建 QQ 扫码登录任务", 409, {
-      code: "TASK_EXPIRED",
+      code: CODE.TASK_EXPIRED,
       task: expiredTaskPayload(loginTaskId, "qq-login")
     });
   }
   if (loginTask.status === "expired") {
-    throw httpError("Login task expired", 409, { code: "TASK_EXPIRED", task: publicTask(loginTask) });
+    throw httpError("Login task expired", 409, { code: CODE.TASK_EXPIRED, task: publicTask(loginTask) });
   }
 
   const workflow = requireWorkflowOwner(loginTask.ownerKey);
   await loginStatus(loginTask);
   if (loginTask.status !== "success") {
     throw httpError("请先完成 QQ 扫码登录，再获取小程序 code", 409, {
-      code: "LOGIN_REQUIRED",
+      code: CODE.LOGIN_REQUIRED,
       task: publicTask(loginTask)
     });
   }

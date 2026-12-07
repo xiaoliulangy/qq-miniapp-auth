@@ -22,9 +22,10 @@ src/
 ├── bridge/server.js       # OpenAuth 转发入口(:9010)
 ├── config.js              # 全部环境变量
 ├── http/                  # 路由 / 签名 / 响应体
-├── napcat/                # NapCat 客户端：WebUI、OneBot、二维码
+├── napcat/                # NapCat 客户端：WebUI、OneBot、二维码、登录态解析适配器
 ├── services/              # 业务：登录、取码、注销释放
-└── store/                 # 任务表与全局工作流锁
+├── store/                 # 任务表、全局工作流锁、会话快照/重置入口
+└── lib/codes.js           # 对外错误码单一来源（面板按 code 判断）
 deploy/
 ├── docker/                # 一体化 compose（NapCat + 本服务）
 └── systemd/               # 原生进程 + 自愈看门狗
@@ -87,6 +88,7 @@ docker compose up -d --build
 | `BRIDGE_URL` / `BRIDGE_TOKEN` | 内部 bridge |
 | `API_SIGNING_SECRET` | 面板调用本服务的签名 |
 | `NAPCAT_TRIGGER_DIR` | 自愈触发文件目录（默认 `/trigger`） |
+| `NAPCAT_QR_STRATEGY` | 取码策略：`auto`（默认，WebUI 优先）/ `webui` / `file`，排障时可强制锁定路径 |
 
 > `.env` 含真实密钥，已在 `.gitignore` 中，不要提交。
 
@@ -102,7 +104,7 @@ docker compose up -d --build
 ## 测试
 
 ```bash
-npm test        # 20 个用例，含 mock 上游的完整链路
+npm test        # 25 个用例，含 mock 上游的完整链路
 ```
 
 测试不依赖真实 QQ / NapCat，可在 CI 直接跑。
