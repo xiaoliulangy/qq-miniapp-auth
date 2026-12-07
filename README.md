@@ -12,6 +12,8 @@ NapCat 扫码登录 + 小程序 OpenAuth 取 code 的中间服务。给 QQ 农�
 - 同一时刻只服务一个 QQ 号：全局互斥锁 + 固定取码窗口，避免两个人共用一个会话。
 - 取到 code 后立刻注销 NapCat 上的 QQ，并让宿主机看门狗清库重启，保证下一位用户拿到干净的码。
 
+从请求二维码到清库重启的每一步（含状态机、超时、自愈分层、排障入口）见 [docs/flow.md](docs/flow.md)。
+
 ## 目录结构
 
 ```
@@ -26,7 +28,7 @@ src/
 deploy/
 ├── docker/                # 一体化 compose（NapCat + 本服务）
 └── systemd/               # 原生进程 + 自愈看门狗
-docs/                      # API 契约、部署、排障
+docs/                      # API 契约、完整链路、部署、排障
 test/                      # node:test 用例（含 mock 上游的端到端）
 ```
 
