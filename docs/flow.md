@@ -163,6 +163,17 @@ bridge 后台：
 
 冷却：触发式 revive `TRIGGER_COOLDOWN=30s`，探针式 `COOLDOWN=180s`。
 
+### 兼容接口｜`POST /api/qq/reinit`
+
+农场面板的「初始化扫码」按钮仍会经 core 调到这个旧接口，实现在 `src/http/api-routes.js`，字段语义与旧版保持一致：
+
+- **WebUI 能响应**：清空任务表 / 工作流 / 凭证缓存，尝试刷新二维码（限时 3 秒），返回
+  `{mode:"soft", ok:true, coreReady, isLogin, loginPhase, needsHostLogin, elapsedMs}`；
+- **WebUI 无响应**：写 `trigger/revive` 交给看门狗，立即返回
+  `{mode:"hard", ok:false, coreReady:false, restarting:true, retryAfterMs:60000, message}`，HTTP 请求不等重启完成。
+
+农场 core 拿到结果后无论 `ok` 真假都会返回 `200 {ok:true, data:result}`，所以这里必须保证字段齐全，而不是只返回 `ok`。
+
 ## 4. 三个状态机
 
 **napcat-login**（内部 `status` → 对外 `status`）
@@ -195,9 +206,11 @@ bridge 后台：
 | `NAPCAT_OPEN_AUTH_TIMEOUT_MS` | 45s | 插件签 code 超时 |
 | `get_login_info`（bridge 内） | 15s | 判断"当前有没有登录" |
 | 取码轮询间隔 | 250ms（硬编码） | `waitForMiniappTask` |
-| `INTERVAL` / `PROBE_INTERVAL` | 10s / 60s | 看门狗巡检 / 取码探针频率 |
-| 探针失败阈值 / 冷却 | 2 次 / 180s | 触发 `docker restart napcat` |
-| `TRIGGER_COOLDOWN` | 30s | 两次 revive 的最小间隔 |
+| `INTERVAL` / `PROBE_INTERVAL` | 脚本默认 10s / 60s，systemd unit 覆盖为 20s / 60s | 看门狗巡检 / 取码探针频率 |
+| 探针失败阈值 / 冷却 | 脚本默认 2 次 / 180s，systemd unit 覆盖为 3 次 / 600s | 触发 `docker restart napcat` |
+| `TRIGGER_COOLDOWN` | 脚本默认 30s，systemd unit 覆盖为 60s | 两次 revive 的最小间隔 |
+
+> 线上以 `deploy/systemd/napcat-watchdog.service` 里的 Environment 为准；脚本默认值只在直接跑 `qr-watchdog.sh` 时生效。
 
 ## 6. 自愈的三层
 

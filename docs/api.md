@@ -148,6 +148,19 @@
 
 取消任务并注销 NapCat 上的 QQ。返回 `{ ok: true }`。
 
+### POST /api/qq/reinit
+
+兼容农场面板「初始化扫码」。WebUI 能响应时做轻量重置；不能响应时写触发文件交给看门狗，不等重启。
+
+```json
+{ "mode": "soft", "ok": true, "coreReady": false, "isLogin": false,
+  "loginPhase": "waiting_qrcode", "needsHostLogin": true, "elapsedMs": 78 }
+{ "mode": "hard", "ok": false, "restarting": true, "retryAfterMs": 60000,
+  "message": "QQ 内核无响应，已触发自愈，请约 1 分钟后重试取码" }
+```
+
+农场 core 拿到结果后统一返回 `200 {ok:true, data:result}`，所以本接口只保证字段齐全，不依赖 `ok` 的真假。
+
 ## bridge 内部接口（:9010，不对外）
 
 由 `qq-miniapp-auth` 调用，需要 `Authorization: Bearer <BRIDGE_TOKEN>`（`/health` 除外）。

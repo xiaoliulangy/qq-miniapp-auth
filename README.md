@@ -70,6 +70,7 @@ docker compose up -d --build
 | POST | `/api/qq/login/status` | 轮询扫码状态，`{refresh:true}` 换码 |
 | POST | `/api/qq/miniapp/code` | 取小程序 code（阻塞到出结果） |
 | POST | `/api/qq/logout` | 主动注销并释放 |
+| POST | `/api/qq/reinit` | 兼容农场面板「初始化扫码」：轻量重置或触发看门狗 |
 
 除 `/api/health` 外都需要请求头 `X-API-Signature: <API_SIGNING_SECRET>`。
 **错误也返回 HTTP 200**，靠 body 里的 `ok` / `code` 判断 —— 详细契约见 [docs/api.md](docs/api.md)。
