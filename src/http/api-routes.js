@@ -16,11 +16,11 @@ import {
   operationErrorPayload,
   taskForRequest
 } from "./payloads.js";
-import { getTask, removeTaskAndLinks, removeTaskFromCache } from "../store/tasks.js";
-import { expireWorkflowIfNeeded } from "../store/workflow.js";
-import { isWebUiConfigured } from "../napcat/webui.js";
+import { allTasks, getTask, removeTaskAndLinks, removeTaskFromCache } from "../store/tasks.js";
+import { expireWorkflowIfNeeded, resetWorkflow } from "../store/workflow.js";
+import { isWebUiConfigured, resetWebUiCredential, webUiCall } from "../napcat/webui.js";
 import { readNapcatQrImage } from "../napcat/qr-image.js";
-import { isLogoutRecoveryRequired } from "../services/release.js";
+import { isLogoutRecoveryRequired, requestGatewayRevive } from "../services/release.js";
 import { loginStart, loginStatus, refreshLogin } from "../services/login.js";
 import { miniappStart, miniappStatus, waitForMiniappTask } from "../services/miniapp.js";
 import { cancelTask } from "../services/release.js";
@@ -32,6 +32,62 @@ const CORS_HEADERS = {
   "Access-Control-Allow-Headers": "Content-Type, Authorization, X-API-Signature",
   "Access-Control-Allow-Methods": "GET,POST,OPTIONS"
 };
+
+/**
+ * 兼容农场面板的「初始化扫码」按钮。
+ *
+ * 农场 core 仍会调用旧版遗留的 POST /api/qq/reinit，并读取
+ * mode / coreReady / isLogin / restarting / retryAfterMs 这些字段。
+ * 这里保留同样的语义：WebUI 能响应就做轻量重置，否则写 revive 触发文件
+ * 交给宿主机看门狗，不在这个 HTTP 请求里等待重启。
+ */
+async function reinitializeForFarm() {
+  const startedAt = Date.now();
+  for (const task of allTasks()) removeTaskFromCache(task);
+  resetWorkflow();
+  resetWebUiCredential();
+
+  let probe;
+  try {
+    probe = await webUiCall("/QQLogin/CheckLoginStatus");
+  } catch (error) {
+    log.warn("[auth] manual reinit: WebUI unreachable, requesting revive:", error.message);
+    await requestGatewayRevive(`manual-reinit: ${error.message}`);
+    return {
+      mode: "hard",
+      ok: false,
+      coreReady: false,
+      isLogin: false,
+      restarting: true,
+      retryAfterMs: 60_000,
+      message: "QQ 内核无响应，已触发自愈，请约 1 分钟后重试取码",
+      elapsedMs: Date.now() - startedAt,
+      softReset: true
+    };
+  }
+
+  // 限时 3 秒，避免顶爆前端的 10 秒 axios 超时。
+  try {
+    await Promise.race([
+      webUiCall("/QQLogin/RefreshQRcode"),
+      new Promise((_, reject) => setTimeout(() => reject(new Error("refresh timed out")), 3_000))
+    ]);
+  } catch {
+    // 刷新失败不影响本次轻量重置；下一次取码会再试。
+  }
+
+  const isLogin = probe?.isLogin === true;
+  return {
+    mode: "soft",
+    ok: true,
+    coreReady: probe?.coreReady === true || isLogin,
+    isLogin,
+    loginPhase: String(probe?.loginPhase || ""),
+    needsHostLogin: !isLogin,
+    elapsedMs: Date.now() - startedAt,
+    softReset: true
+  };
+}
 
 function healthPayload() {
   const workflow = expireWorkflowIfNeeded();
@@ -104,6 +160,11 @@ export async function route(request, response) {
         removeTaskAndLinks(task);
       }
       sendJson(response, 200, payload);
+      return;
+    }
+
+    if (url.pathname === "/api/qq/reinit" && method === "POST") {
+      sendJson(response, 200, await reinitializeForFarm());
       return;
     }
 
